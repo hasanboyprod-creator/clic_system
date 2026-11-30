@@ -59,6 +59,25 @@ export SMTP_HOST=smtp.gmail.com SMTP_PORT=587 SMTP_USER=... SMTP_PASSWORD=... SM
 SMTP sozlanmagan bo'lsa, havola konsolga chiqariladi, `python app.py` (debug) rejimida
 esa sahifada ham ko'rsatiladi — faqat sinov uchun.
 
+## Pul qo'shish va yechish
+
+- **user** — profil sahifasida o'z kartasiga pul qo'shadi yoki yechadi.
+  Pul yechish parol bilan tasdiqlanadi.
+- **admin** — admin paneldan foydalanuvchini tanlab ("Pul amallari"), uning kartasiga
+  pul qo'shadi yoki yechadi (parol so'ralmaydi).
+
+| Maydon | Majburiy | Tekshiruv |
+|---|---|---|
+| Amal turi | ✔ | qo'shish / yechish |
+| Summa | ✔ | 1 000 – 100 000 000 so'm, ko'pi bilan 2 kasr; yechishda balansdan oshmasin |
+| Izoh | — | ko'pi bilan 200 belgi |
+| Parol | faqat user pul yechganda | joriy parol |
+
+Har bir amal `transactions` jadvaliga yoziladi (summa, qoldiq, izoh, kim bajargani) va
+profilda "Amallar tarixi" sifatida ko'rinadi. Balans atomik o'zgaradi (`BEGIN IMMEDIATE`,
+`balance >= summa` sharti bilan) — manfiy bo'lib qolmaydi. Har bir forma bir martalik
+token bilan yuboriladi, shuning uchun bitta amal ikki marta bajarilmaydi.
+
 ## Rollar
 
 - **user** — o'z profilini ko'radi va tahrirlaydi (parolni o'zgartirish ham shu yerda).

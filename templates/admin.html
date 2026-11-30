@@ -8,6 +8,8 @@
   <div class="stat"><span>Adminlar</span><strong>{{ stats.admins or 0 }}</strong></div>
   <div class="stat"><span>Userlar</span><strong>{{ stats.users or 0 }}</strong></div>
   <div class="stat"><span>Umumiy summa</span><strong>{{ stats.balance|money }}</strong></div>
+  <div class="stat"><span>Jami qo'shilgan</span><strong class="tx-deposit">{{ stats.deposits|money }}</strong></div>
+  <div class="stat"><span>Jami yechilgan</span><strong class="tx-withdraw">{{ stats.withdrawals|money }}</strong></div>
 </div>
 
 <form class="toolbar" method="get">
@@ -31,7 +33,7 @@
   {% for u in users %}
     <tr>
       <td>{{ u.id }}</td>
-      <td>{{ u.first_name }} {{ u.last_name }}</td>
+      <td><a href="{{ url_for('admin_user', uid=u.id) }}">{{ u.first_name }} {{ u.last_name }}</a></td>
       <td class="mono">{{ u.username }}</td>
       <td class="mono">{{ u.card_number|card }}</td>
       <td class="mono">{{ u.phone }}</td>
@@ -50,7 +52,8 @@
         </form>
         {% endif %}
       </td>
-      <td>
+      <td class="row-actions">
+        <a href="{{ url_for('admin_user', uid=u.id) }}#tx">Pul amallari</a>
         {% if u.id != me.id %}
         <form method="post" action="{{ url_for('delete_user', uid=u.id) }}" class="inline"
               onsubmit='return confirm({{ (u.first_name ~ " " ~ u.last_name ~ " o‘chirilsinmi?")|tojson }})'>

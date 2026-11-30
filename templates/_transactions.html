@@ -1,0 +1,83 @@
+{# Pul qo'shish / yechish formasi va amallar tarixi.
+   Kerakli o'zgaruvchilar: user (karta egasi), history, tx, tx_errors, me. #}
+{% import "_macros.html" as m with context %}
+{%- set is_admin_page = request.endpoint in ('admin_user', 'admin_transaction') -%}
+{%- set action = url_for('admin_transaction', uid=user.id) if is_admin_page else url_for('profile_transaction') -%}
+{%- set needs_password = me.id == user.id -%}
+{%- set cur_type = tx.get('type') if tx.get('type') in TX_TYPES else 'deposit' -%}
+
+<section class="card tx-card" id="tx">
+  <h2>Pul amallari</h2>
+  <p class="muted small">Joriy balans: <strong class="balance-now">{{ user.balance|money }}</strong></p>
+  {{ m.legend() }}
+
+  <form method="post" action="{{ action }}#tx" data-validate>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="op" value="{{ op_token() }}">
+
+    <div class="segmented" role="radiogroup" aria-label="Amal turi">
+      {% for key, label in TX_TYPES.items() %}
+        <label class="seg seg-{{ key }}">
+          <input type="radio" name="type" value="{{ key }}" {% if key == cur_type %}checked{% endif %}>
+          <span>{{ '＋' if key == 'deposit' else '−' }} {{ label }}</span>
+        </label>
+      {% endfor %}
+    </div>
+    {% if tx_errors.get('type') %}<small class="error">{{ tx_errors.type }}</small>{% endif %}
+
+    {{ m.field('amount', "Summa (so'm)", required=True, rule='amount', placeholder='100000',
+               errs=tx_errors, src=tx,
+               attrs='inputmode="decimal" maxlength="15" autocomplete="off" data-min="%d" data-max="%d" data-balance="%s"'
+                     % (MIN_AMOUNT, MAX_AMOUNT, user.balance),
+               hint="Eng kami %s, bitta amalda ko'pi bilan %s" % (MIN_AMOUNT|money, MAX_AMOUNT|money)) }}
+    <div class="chips" aria-label="Tezkor summalar">
+      {% for v in [10000, 50000, 100000, 500000, 1000000] %}
+        <button type="button" class="chip" data-amount="{{ v }}">{{ '{:,}'.format(v).replace(',', ' ') }}</button>
+      {% endfor %}
+    </div>
+
+    {{ m.field('note', 'Izoh', errs=tx_errors, src=tx, placeholder='Masalan: oylik maosh',
+               attrs='maxlength="200"') }}
+
+    {% if needs_password %}
+      {{ m.field('confirm_password', 'Parolingiz', type='password', errs=tx_errors, src={},
+                 cls='show-if-withdraw',
+                 attrs='autocomplete="current-password" data-required-if="type=withdraw" data-required-msg="Pul yechish uchun parolni kiriting."',
+                 hint='Pul yechishni tasdiqlash uchun') }}
+    {% endif %}
+
+    {{ m.submit('Saqlash', loading='Bajarilmoqda...') }}
+  </form>
+</section>
+
+<section class="card">
+  <h2>Amallar tarixi</h2>
+  {% if history %}
+  <div class="table-wrap flat">
+    <table>
+      <thead>
+        <tr><th>Sana</th><th>Amal</th><th class="num">Summa</th><th class="num">Qoldiq</th>
+            <th>Izoh</th><th>Bajardi</th></tr>
+      </thead>
+      <tbody>
+      {% for t in history %}
+        <tr>
+          <td class="mono">{{ t.created_at }}</td>
+          <td><span class="tx-badge tx-{{ t.type }}">{{ TX_TYPES[t.type] }}</span></td>
+          <td class="num tx-amount tx-{{ t.type }}">{{ '+' if t.type == 'deposit' else '−' }}{{ t.amount|money }}</td>
+          <td class="num">{{ t.balance_after|money }}</td>
+          <td>{{ t.note or '—' }}</td>
+          <td class="muted">
+            {% if t.actor_id == t.user_id %}o'zi
+            {% elif t.actor_username %}{{ t.actor_role }} @{{ t.actor_username }}
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">Hali amallar yo'q.</p>
+  {% endif %}
+</section>

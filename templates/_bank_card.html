@@ -1,0 +1,8 @@
+<div class="bank-card">
+  <div class="bank-card-top">CLIC</div>
+  <div class="bank-card-number">{{ user.card_number|card }}</div>
+  <div class="bank-card-bottom">
+    <span>{{ user.first_name|upper }} {{ user.last_name|upper }}</span>
+    <strong>{{ user.balance|money }}</strong>
+  </div>
+</div>

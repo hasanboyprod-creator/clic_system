@@ -25,6 +25,12 @@ ROLES = ("admin", "user")
 RESET_TOKEN_TTL = timedelta(minutes=30)
 SAVED_MSG = "Ma'lumotlar muvaffaqiyatli saqlandi."
 
+# Pul amallari chegaralari (so'm)
+MIN_AMOUNT = 1_000
+MAX_AMOUNT = 100_000_000          # bitta amal uchun
+MAX_BALANCE = 1_000_000_000_000   # kartadagi eng katta summa
+TX_TYPES = {"deposit": "Pul qo'shish", "withdraw": "Pul yechish"}
+
 # ---------------------------------------------------------------- Ma'lumotlar bazasi
 
 SCHEMA = """
@@ -51,6 +57,17 @@ CREATE TABLE IF NOT EXISTS password_resets (
     expires_at  TEXT NOT NULL,
     used        INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS transactions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type          TEXT NOT NULL CHECK (type IN ('deposit', 'withdraw')),
+    amount        REAL NOT NULL CHECK (amount > 0),
+    balance_after REAL NOT NULL CHECK (balance_after >= 0),
+    note          TEXT,
+    actor_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_tx_user ON transactions(user_id, id DESC);
 """
 
 # Eski bazaga qo'shiladigan yangi ustunlar
@@ -121,7 +138,8 @@ def current_user():
 
 @app.context_processor
 def inject_globals():
-    return {"me": current_user(), "csrf_token": get_csrf_token}
+    return {"me": current_user(), "csrf_token": get_csrf_token, "op_token": new_op_token,
+            "TX_TYPES": TX_TYPES, "MIN_AMOUNT": MIN_AMOUNT, "MAX_AMOUNT": MAX_AMOUNT}
 
 
 def login_required(view):
@@ -371,6 +389,118 @@ def send_reset_email(user, link):
     return True
 
 
+# ---------------------------------------------------------------- Pul amallari
+
+def new_op_token():
+    """Har bir pul amali formasi uchun bir martalik token — bitta amal ikki marta bajarilmasin
+    (masalan, "Orqaga" bosib forma qayta yuborilsa)."""
+    token = secrets.token_hex(8)
+    session["ops"] = (session.get("ops", []) + [token])[-20:]
+    return token
+
+
+def consume_op_token(token):
+    ops = session.get("ops", [])
+    if token and token in ops:
+        ops.remove(token)
+        session["ops"] = ops
+        return True
+    return False
+
+
+def validate_transaction(form, owner, actor):
+    """Pul amali formasini tekshiradi. (ma'lumot, xatolar) qaytaradi."""
+    errors = {}
+    tx_type = form.get("type", "")
+    if tx_type not in TX_TYPES:
+        errors["type"] = "Amal turini tanlang."
+
+    raw = form.get("amount", "").strip().replace(" ", "").replace(",", ".")
+    amount = None
+    if not raw:
+        errors["amount"] = REQUIRED_MSG
+    elif not re.fullmatch(r"\d+(\.\d{1,2})?", raw):
+        errors["amount"] = "Summani musbat raqamda kiriting (ko'pi bilan 2 ta kasr)."
+    else:
+        amount = round(float(raw), 2)
+        if amount < MIN_AMOUNT:
+            errors["amount"] = f"Eng kam summa — {money(MIN_AMOUNT)}."
+        elif amount > MAX_AMOUNT:
+            errors["amount"] = f"Bitta amal uchun eng ko'p summa — {money(MAX_AMOUNT)}."
+        elif tx_type == "withdraw" and amount > owner["balance"]:
+            errors["amount"] = f"Kartada mablag' yetarli emas. Joriy balans: {money(owner['balance'])}."
+        elif tx_type == "deposit" and owner["balance"] + amount > MAX_BALANCE:
+            errors["amount"] = "Kartadagi summa ruxsat etilgan chegaradan oshib ketadi."
+
+    note = " ".join(form.get("note", "").split()) or None
+    if note and len(note) > 200:
+        errors["note"] = "Izoh ko'pi bilan 200 belgi bo'lsin."
+
+    # Foydalanuvchi o'z kartasidan pul yechsa — parol bilan tasdiqlaydi (admin uchun shart emas)
+    if tx_type == "withdraw" and actor["id"] == owner["id"]:
+        pw = form.get("confirm_password", "")
+        if not pw:
+            errors["confirm_password"] = "Pul yechish uchun parolni kiriting."
+        elif not check_password_hash(owner["password"], pw):
+            errors["confirm_password"] = "Parol noto'g'ri."
+
+    return {"type": tx_type, "amount": raw, "note": note or ""}, errors, amount
+
+
+def apply_transaction(user_id, tx_type, amount, note, actor_id):
+    """Balansni atomik o'zgartiradi va tarixga yozadi. Yangi balansni yoki None qaytaradi."""
+    db = get_db()
+    if db.in_transaction:
+        db.commit()
+    db.execute("BEGIN IMMEDIATE")   # parallel so'rovlar bir-birini kutadi
+    try:
+        if tx_type == "withdraw":
+            cur = db.execute("UPDATE users SET balance = ROUND(balance - ?, 2) "
+                             "WHERE id=? AND balance >= ?", (amount, user_id, amount))
+        else:
+            cur = db.execute("UPDATE users SET balance = ROUND(balance + ?, 2) "
+                             "WHERE id=? AND balance + ? <= ?",
+                             (amount, user_id, amount, MAX_BALANCE))
+        if cur.rowcount != 1:       # shu orada balans o'zgargan bo'lsa
+            db.rollback()
+            return None
+        new_balance = db.execute("SELECT balance FROM users WHERE id=?", (user_id,)).fetchone()[0]
+        db.execute("INSERT INTO transactions (user_id, type, amount, balance_after, note, actor_id)"
+                   " VALUES (?,?,?,?,?,?)", (user_id, tx_type, amount, new_balance, note, actor_id))
+        db.commit()
+        return new_balance
+    except Exception:
+        db.rollback()
+        raise
+
+
+def get_history(user_id, limit=50):
+    return get_db().execute(
+        "SELECT t.*, a.username AS actor_username, a.role AS actor_role FROM transactions t "
+        "LEFT JOIN users a ON a.id = t.actor_id WHERE t.user_id=? ORDER BY t.id DESC LIMIT ?",
+        (user_id, limit)).fetchall()
+
+
+def handle_transaction(owner, redirect_to, render):
+    """Pul amali formasini qayta ishlaydi (user ham, admin ham shu funksiyadan foydalanadi)."""
+    actor = current_user()
+    if not consume_op_token(request.form.get("op")):
+        flash("Bu amal allaqachon bajarilgan yoki forma eskirgan. Sahifani yangilab, qayta urining.",
+              "error")
+        return redirect(redirect_to)
+    tx, errors, amount = validate_transaction(request.form, owner, actor)
+    if errors:
+        flash("Amal bajarilmadi. Belgilangan maydonlarni tekshiring.", "error")
+        return render(tx, errors)
+    new_balance = apply_transaction(owner["id"], tx["type"], amount, tx["note"] or None, actor["id"])
+    if new_balance is None:
+        flash("Amal bajarilmadi: balans o'zgargan. Qayta urinib ko'ring.", "error")
+        return redirect(redirect_to)
+    verb = "qo'shildi" if tx["type"] == "deposit" else "yechildi"
+    flash(f"{SAVED_MSG} {money(amount)} {verb}. Joriy balans: {money(new_balance)}.", "success")
+    return redirect(redirect_to)
+
+
 # ---------------------------------------------------------------- Sahifalar
 
 @app.route("/")
@@ -397,6 +527,12 @@ def register():
                  data["address"], data["username"], data["card_number"], data["phone"],
                  data["email"], data["balance"], generate_password_hash(password)),
             )
+            if data["balance"] > 0:   # boshlang'ich summa tarixda ko'rinsin
+                db.execute(
+                    "INSERT INTO transactions (user_id, type, amount, balance_after, note, actor_id)"
+                    " VALUES (?, 'deposit', ?, ?, ?, ?)",
+                    (cur.lastrowid, data["balance"], data["balance"], "Boshlang'ich summa",
+                     current_user()["id"] if current_user() else cur.lastrowid))
             db.commit()
             # Admin yangi foydalanuvchi qo'shsa — o'z sessiyasida qoladi
             if current_user() and current_user()["role"] == "admin":
@@ -490,7 +626,42 @@ def reset_password(token):
 @app.route("/profile")
 @login_required
 def profile():
-    return render_template("profile.html", user=current_user())
+    user = current_user()
+    return render_template("profile.html", user=user, history=get_history(user["id"]),
+                           tx={"type": request.args.get("type", "deposit")}, tx_errors={})
+
+
+@app.route("/profile/transaction", methods=["POST"])
+@login_required
+def profile_transaction():
+    user = current_user()
+    return handle_transaction(
+        user, url_for("profile"),
+        lambda tx, errors: render_template("profile.html", user=user,
+                                           history=get_history(user["id"]),
+                                           tx=tx, tx_errors=errors))
+
+
+@app.route("/admin/users/<int:uid>")
+@admin_required
+def admin_user(uid):
+    user = get_db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if user is None:
+        abort(404)
+    return render_template("admin_user.html", user=user, history=get_history(uid),
+                           tx={"type": request.args.get("type", "deposit")}, tx_errors={})
+
+
+@app.route("/admin/users/<int:uid>/transaction", methods=["POST"])
+@admin_required
+def admin_transaction(uid):
+    user = get_db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if user is None:
+        abort(404)
+    return handle_transaction(
+        user, url_for("admin_user", uid=uid),
+        lambda tx, errors: render_template("admin_user.html", user=user, history=get_history(uid),
+                                           tx=tx, tx_errors=errors))
 
 
 @app.route("/profile/edit", methods=["GET", "POST"])
@@ -544,7 +715,10 @@ def admin_panel():
     users = db.execute(sql + " ORDER BY id DESC", params).fetchall()
     stats = db.execute(
         "SELECT COUNT(*) total, SUM(role='admin') admins, SUM(role='user') users,"
-        " COALESCE(SUM(balance),0) balance FROM users").fetchone()
+        " COALESCE(SUM(balance),0) balance,"
+        " (SELECT COALESCE(SUM(amount),0) FROM transactions WHERE type='deposit') deposits,"
+        " (SELECT COALESCE(SUM(amount),0) FROM transactions WHERE type='withdraw') withdrawals"
+        " FROM users").fetchone()
     return render_template("admin.html", users=users, stats=stats, q=q, role=role)
 
 

@@ -1,9 +1,9 @@
 {# Forma maydoni: majburiy (*) yoki ixtiyoriy, xato xabari bilan.
    rule — static/form.js dagi tekshiruv qoidasi nomi. #}
-{% macro field(name, label, type='text', required=False, rule='', placeholder='', attrs='', hint='', value=None) %}
-  {%- set err = (errors or {}).get(name) -%}
-  {%- set val = value if value is not none else ((data or {}).get(name) or '') -%}
-  <div class="field {% if err %}has-error{% endif %}">
+{% macro field(name, label, type='text', required=False, rule='', placeholder='', attrs='', hint='', value=None, errs=None, src=None, cls='') %}
+  {%- set err = (errs if errs is not none else (errors or {})).get(name) -%}
+  {%- set val = value if value is not none else ((src if src is not none else (data or {})).get(name) or '') -%}
+  <div class="field {{ cls }} {% if err %}has-error{% endif %}">
     <label for="{{ name }}">
       {{ label }}
       {% if required %}<b class="req" title="Majburiy">*</b>{% else %}<em class="opt">(ixtiyoriy)</em>{% endif %}

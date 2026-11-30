@@ -59,6 +59,16 @@
       const n = v.trim().replace(/\s+/g, ' ').length;
       return n >= 5 && n <= 200 ? null : "Manzil 5–200 belgidan iborat bo'lsin.";
     },
+    amount: (v, el) => {
+      const s = v.replace(/\s/g, '').replace(',', '.');
+      if (!/^\d+(\.\d{1,2})?$/.test(s)) return "Summani musbat raqamda kiriting (ko'pi bilan 2 ta kasr).";
+      const x = +s, min = +el.dataset.min, max = +el.dataset.max, bal = +el.dataset.balance;
+      if (x < min) return `Eng kam summa — ${fmt(min)}.`;
+      if (x > max) return `Bitta amal uchun eng ko'p summa — ${fmt(max)}.`;
+      const type = el.form.elements.type && el.form.elements.type.value;
+      if (type === 'withdraw' && x > bal) return `Kartada mablag' yetarli emas. Joriy balans: ${fmt(bal)}.`;
+      return null;
+    },
     password: v => {
       if (v.length < 8) return "Parol kamida 8 ta belgidan iborat bo'lsin.";
       if (v.length > 128) return 'Parol juda uzun (ko\'pi bilan 128 belgi).';
@@ -67,14 +77,29 @@
     },
   };
 
+  function fmt(n) {
+    return n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + " so'm";
+  }
+
+  // data-required-if="name" — boshqa maydon to'ldirilgan bo'lsa majburiy;
+  // data-required-if="name=value" — boshqa maydon shu qiymatda bo'lsa majburiy.
+  function conditionallyRequired(el) {
+    const cond = el.dataset.requiredIf;
+    if (!cond) return false;
+    const [name, expected] = cond.split('=');
+    const other = el.form.elements[name];
+    if (!other) return false;
+    return expected === undefined ? !!other.value : other.value === expected;
+  }
+
   function validateField(el) {
     const form = el.form;
     const v = el.value;
     let err = null;
-    const requiredIf = el.dataset.requiredIf && form.elements[el.dataset.requiredIf];
+    if (el.type === 'radio' || el.closest('.field[hidden]')) { showError(el, null); return true; }
 
     if (!v.trim()) {
-      if (el.required || (requiredIf && requiredIf.value)) {
+      if (el.required || conditionallyRequired(el)) {
         err = el.dataset.requiredMsg || REQUIRED_MSG;
       }
     } else if (el.dataset.match) {
@@ -118,7 +143,8 @@
       el.addEventListener('input', () => {
         if (el.closest('.field')?.classList.contains('has-error')) validateField(el);
         // Bog'liq maydon (masalan, parolni takrorlash) ham qayta tekshiriladi
-        inputs.filter(o => (o.dataset.match === el.name || o.dataset.requiredIf === el.name) && o.dataset.touched)
+        inputs.filter(o => (o.dataset.match === el.name ||
+                            (o.dataset.requiredIf || '').split('=')[0] === el.name) && o.dataset.touched)
               .forEach(validateField);
       });
     });
@@ -167,6 +193,26 @@
     wrap.className = 'pw-wrap';
     el.parentNode.insertBefore(wrap, el);
     wrap.append(el, b);
+  });
+
+  // Pul amallari: tur o'zgarganda parol maydonini ko'rsatish/yashirish va summani qayta tekshirish
+  document.querySelectorAll('form[data-validate]').forEach(form => {
+    const radios = form.querySelectorAll('input[name=type]');
+    if (!radios.length) return;
+    const amount = form.elements.amount;
+    const sync = () => {
+      const type = form.elements.type.value;
+      form.querySelectorAll('.show-if-withdraw').forEach(box => { box.hidden = type !== 'withdraw'; });
+      if (amount && amount.value) validateField(amount);
+    };
+    radios.forEach(r => r.addEventListener('change', sync));
+    sync();
+    form.querySelectorAll('.chip[data-amount]').forEach(chip => chip.addEventListener('click', () => {
+      amount.value = chip.dataset.amount;
+      amount.dataset.touched = 1;
+      validateField(amount);
+      amount.focus();
+    }));
   });
 
   // Xabarlarni yopish

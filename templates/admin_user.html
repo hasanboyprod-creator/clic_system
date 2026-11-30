@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ user.first_name }} {{ user.last_name }} — Admin — CLIC{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('admin_panel') }}">← Admin panelga qaytish</a></p>
+<div class="page-grid">
+  <div class="card">
+    <h1>{{ user.first_name }} {{ user.last_name }}</h1>
+    <span class="who">@{{ user.username }}</span>
+    <span class="badge badge-{{ user.role }}">{{ user.role }}</span>
+
+    {% include "_bank_card.html" %}
+
+    <dl class="details">
+      <dt>Telefon</dt><dd>{{ user.phone }}</dd>
+      <dt>Pochta</dt><dd>{{ user.email }}</dd>
+      <dt>Manzil</dt><dd>{{ user.address or '—' }}</dd>
+      <dt>Ro'yxatdan o'tgan</dt><dd>{{ user.created_at }}</dd>
+    </dl>
+  </div>
+
+  {% include "_transactions.html" %}
+</div>
+{% endblock %}
