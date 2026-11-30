@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Kirish — CLIC{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h1>Tizimga kirish</h1>
+  {{ m.legend() }}
+  <form method="post" data-validate>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {{ m.field('login', 'Login yoki pochta', required=True, value=login_value,
+               attrs='autocomplete="username" autocapitalize="off" spellcheck="false"') }}
+    {{ m.field('password', 'Parol', type='password', required=True,
+               attrs='autocomplete="current-password"') }}
+    <p class="right"><a href="{{ url_for('forgot_password') }}">Parolni unutdingizmi?</a></p>
+    {{ m.submit('Kirish', loading='Tekshirilmoqda...') }}
+  </form>
+  <p class="muted center">Hisobingiz yo'qmi? <a href="{{ url_for('register') }}">Ro'yxatdan o'tish</a></p>
+</div>
+{% endblock %}

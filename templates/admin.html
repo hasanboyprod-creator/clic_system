@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Admin panel — CLIC{% endblock %}
+{% block content %}
+<h1>Admin panel</h1>
+
+<div class="stats">
+  <div class="stat"><span>Jami</span><strong>{{ stats.total }}</strong></div>
+  <div class="stat"><span>Adminlar</span><strong>{{ stats.admins or 0 }}</strong></div>
+  <div class="stat"><span>Userlar</span><strong>{{ stats.users or 0 }}</strong></div>
+  <div class="stat"><span>Umumiy summa</span><strong>{{ stats.balance|money }}</strong></div>
+</div>
+
+<form class="toolbar" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="Ism, login, pochta, telefon yoki karta bo'yicha qidirish">
+  <select name="role">
+    <option value="">Barcha rollar</option>
+    <option value="admin" {% if role == 'admin' %}selected{% endif %}>admin</option>
+    <option value="user" {% if role == 'user' %}selected{% endif %}>user</option>
+  </select>
+  <button class="btn">Qidirish</button>
+  <a class="btn btn-outline" href="{{ url_for('register') }}">+ Qo'shish</a>
+</form>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>#</th><th>Ism familiya</th><th>Login</th><th>Karta</th><th>Telefon</th><th>Pochta</th>
+        <th class="num">Summa</th><th>Rol</th><th></th></tr>
+  </thead>
+  <tbody>
+  {% for u in users %}
+    <tr>
+      <td>{{ u.id }}</td>
+      <td>{{ u.first_name }} {{ u.last_name }}</td>
+      <td class="mono">{{ u.username }}</td>
+      <td class="mono">{{ u.card_number|card }}</td>
+      <td class="mono">{{ u.phone }}</td>
+      <td>{{ u.email }}</td>
+      <td class="num">{{ u.balance|money }}</td>
+      <td>
+        {% if u.id == me.id %}
+          <span class="badge badge-{{ u.role }}">{{ u.role }}</span>
+        {% else %}
+        <form method="post" action="{{ url_for('change_role', uid=u.id) }}" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <select name="role" onchange="this.form.submit()">
+            <option value="user" {% if u.role == 'user' %}selected{% endif %}>user</option>
+            <option value="admin" {% if u.role == 'admin' %}selected{% endif %}>admin</option>
+          </select>
+        </form>
+        {% endif %}
+      </td>
+      <td>
+        {% if u.id != me.id %}
+        <form method="post" action="{{ url_for('delete_user', uid=u.id) }}" class="inline"
+              onsubmit='return confirm({{ (u.first_name ~ " " ~ u.last_name ~ " o‘chirilsinmi?")|tojson }})'>
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <button class="link danger">O'chirish</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9" class="center muted">Foydalanuvchi topilmadi.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Yangi parol — CLIC{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h1>Yangi parol o'rnatish</h1>
+  {{ m.legend() }}
+  <form method="post" data-validate>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {{ m.field('password', 'Yangi parol', type='password', required=True, rule='password',
+               attrs='autocomplete="new-password" maxlength="128"', hint='Kamida 8 belgi, harf va raqam') }}
+    {{ m.field('password2', 'Yangi parolni takrorlang', type='password', required=True,
+               attrs='autocomplete="new-password" data-match="password" maxlength="128"') }}
+    {{ m.submit('Saqlash') }}
+  </form>
+</div>
+{% endblock %}

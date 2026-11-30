@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Profilni tahrirlash — CLIC{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h1>Profilni tahrirlash</h1>
+  {{ m.legend() }}
+  <form method="post" data-validate>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+
+    <fieldset>
+      <legend>Shaxsiy ma'lumotlar</legend>
+      <div class="row">
+        {{ m.field('first_name', 'Ism', required=True, rule='name',
+                   attrs='data-label="Ism" autocomplete="given-name" maxlength="50"') }}
+        {{ m.field('last_name', 'Familiya', required=True, rule='name',
+                   attrs='data-label="Familiya" autocomplete="family-name" maxlength="50"') }}
+      </div>
+      <div class="row">
+        {{ m.field('middle_name', 'Otasining ismi', rule='name', attrs='data-label="Otasining ismi" maxlength="50"') }}
+        {{ m.field('birth_date', "Tug'ilgan sana", type='date', rule='birthdate', attrs='autocomplete="bday"') }}
+      </div>
+      {{ m.field('phone', 'Telefon raqami', type='tel', required=True, rule='phone',
+                 attrs='autocomplete="tel" maxlength="20"') }}
+      {{ m.field('email', 'Elektron pochta', type='email', required=True, rule='email',
+                 attrs='autocomplete="email" maxlength="120"') }}
+      {{ m.field('address', 'Manzil', rule='address', attrs='autocomplete="street-address" maxlength="200"') }}
+    </fieldset>
+
+    <fieldset>
+      <legend>Parolni o'zgartirish</legend>
+      <p class="muted small">O'zgartirmoqchi bo'lmasangiz, bo'sh qoldiring.</p>
+      {{ m.field('new_password', 'Yangi parol', type='password', rule='password',
+                 attrs='autocomplete="new-password" maxlength="128"', hint='Kamida 8 belgi, harf va raqam') }}
+      {{ m.field('new_password2', 'Yangi parolni takrorlang', type='password',
+                 attrs='autocomplete="new-password" data-match="new_password" data-required-if="new_password" maxlength="128"') }}
+      {{ m.field('current_password', 'Joriy parol', type='password',
+                 attrs='autocomplete="current-password" data-required-if="new_password" data-required-msg="Parolni o&#39;zgartirish uchun joriy parolni kiriting."',
+                 hint="Faqat parolni o'zgartirganda majburiy") }}
+    </fieldset>
+
+    <div class="actions">
+      <a class="btn btn-outline" href="{{ url_for('profile') }}">Bekor qilish</a>
+      {{ m.submit('Saqlash') }}
+    </div>
+  </form>
+</div>
+{% endblock %}

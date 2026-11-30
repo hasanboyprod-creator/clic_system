@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} — CLIC{% endblock %}
+{% block content %}
+<div class="card narrow center">
+  <h1>{{ code }}</h1>
+  <p>{{ message }}</p>
+  <a class="btn" href="{{ url_for('index') }}">Bosh sahifa</a>
+</div>
+{% endblock %}

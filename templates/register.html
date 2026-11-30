@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Ro'yxatdan o'tish — CLIC{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h1>{{ "Yangi foydalanuvchi" if me and me.role == 'admin' else "Ro'yxatdan o'tish" }}</h1>
+  {{ m.legend() }}
+
+  <form method="post" data-validate>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+
+    <fieldset>
+      <legend>Shaxsiy ma'lumotlar</legend>
+      <div class="row">
+        {{ m.field('first_name', 'Ism', required=True, rule='name', placeholder='Ali',
+                   attrs='data-label="Ism" autocomplete="given-name" maxlength="50"') }}
+        {{ m.field('last_name', 'Familiya', required=True, rule='name', placeholder='Valiyev',
+                   attrs='data-label="Familiya" autocomplete="family-name" maxlength="50"') }}
+      </div>
+      <div class="row">
+        {{ m.field('middle_name', 'Otasining ismi', rule='name', placeholder='Karimovich',
+                   attrs='data-label="Otasining ismi" maxlength="50"') }}
+        {{ m.field('birth_date', "Tug'ilgan sana", type='date', rule='birthdate',
+                   attrs='autocomplete="bday"', hint='Kamida 16 yosh') }}
+      </div>
+      {{ m.field('phone', 'Telefon raqami', type='tel', required=True, rule='phone',
+                 placeholder='+998 90 123 45 67', attrs='autocomplete="tel" maxlength="20"') }}
+      {{ m.field('email', 'Elektron pochta', type='email', required=True, rule='email',
+                 placeholder='ali@mail.uz', attrs='autocomplete="email" maxlength="120"',
+                 hint='Parolni tiklash havolasi shu manzilga yuboriladi') }}
+      {{ m.field('address', 'Manzil', rule='address', placeholder="Toshkent sh., Chilonzor t., 5-uy",
+                 attrs='autocomplete="street-address" maxlength="200"') }}
+    </fieldset>
+
+    <fieldset>
+      <legend>Karta ma'lumotlari</legend>
+      {{ m.field('card_number', 'Karta raqami', required=True, rule='card',
+                 placeholder='8600 1234 5678 9012',
+                 attrs='inputmode="numeric" maxlength="19" autocomplete="cc-number"') }}
+      {{ m.field('balance', "Karta summasi (so'm)", required=True, rule='money', placeholder='100000',
+                 attrs='inputmode="decimal" maxlength="20"') }}
+    </fieldset>
+
+    <fieldset>
+      <legend>Login va parol</legend>
+      {{ m.field('username', 'Login', required=True, rule='username', placeholder='ali_valiyev',
+                 attrs='autocomplete="username" maxlength="30" autocapitalize="off" spellcheck="false"',
+                 hint="3–30 belgi: lotin harflari, raqamlar, _ va .") }}
+      <div class="row">
+        {{ m.field('password', 'Parol', type='password', required=True, rule='password',
+                   attrs='autocomplete="new-password" maxlength="128"',
+                   hint='Kamida 8 belgi, harf va raqam') }}
+        {{ m.field('password2', 'Parolni takrorlang', type='password', required=True,
+                   attrs='autocomplete="new-password" data-match="password" maxlength="128"') }}
+      </div>
+    </fieldset>
+
+    {{ m.submit('Saqlash') }}
+  </form>
+  {% if not me %}
+    <p class="muted center">Hisobingiz bormi? <a href="{{ url_for('login') }}">Kirish</a></p>
+  {% endif %}
+</div>
+{% endblock %}

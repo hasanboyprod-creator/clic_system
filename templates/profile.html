@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Profil — CLIC{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <div class="head-row">
+    <div>
+      <h1>{{ user.first_name }} {{ user.last_name }}</h1>
+      <span class="who">@{{ user.username }}</span>
+      <span class="badge badge-{{ user.role }}">{{ user.role }}</span>
+    </div>
+    <a class="btn btn-outline btn-sm" href="{{ url_for('profile_edit') }}">Tahrirlash</a>
+  </div>
+
+  <div class="bank-card">
+    <div class="bank-card-top">CLIC</div>
+    <div class="bank-card-number">{{ user.card_number|card }}</div>
+    <div class="bank-card-bottom">
+      <span>{{ user.first_name|upper }} {{ user.last_name|upper }}</span>
+      <strong>{{ user.balance|money }}</strong>
+    </div>
+  </div>
+
+  <dl class="details">
+    <dt>Login</dt><dd>{{ user.username }}</dd>
+    <dt>Otasining ismi</dt><dd>{{ user.middle_name or '—' }}</dd>
+    <dt>Tug'ilgan sana</dt><dd>{{ user.birth_date or '—' }}</dd>
+    <dt>Telefon</dt><dd>{{ user.phone }}</dd>
+    <dt>Pochta</dt><dd>{{ user.email }}</dd>
+    <dt>Manzil</dt><dd>{{ user.address or '—' }}</dd>
+    <dt>Ro'yxatdan o'tgan</dt><dd>{{ user.created_at }}</dd>
+  </dl>
+</div>
+{% endblock %}
