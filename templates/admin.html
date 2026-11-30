@@ -36,7 +36,7 @@
       <td><a href="{{ url_for('admin_user', uid=u.id) }}">{{ u.first_name }} {{ u.last_name }}</a></td>
       <td class="mono">{{ u.username }}</td>
       <td class="mono">{{ u.card_number|card }}</td>
-      <td class="mono">{{ u.phone }}</td>
+      <td class="mono">{{ u.phone|phone }}</td>
       <td>{{ u.email }}</td>
       <td class="num">{{ u.balance|money }}</td>
       <td>

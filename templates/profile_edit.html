@@ -21,7 +21,8 @@
         {{ m.field('birth_date', "Tug'ilgan sana", type='date', rule='birthdate', attrs='autocomplete="bday"') }}
       </div>
       {{ m.field('phone', 'Telefon raqami', type='tel', required=True, rule='phone',
-                 attrs='autocomplete="tel" maxlength="20"') }}
+                 placeholder='+998 (90) 123-45-67', hint="+998 dan keyin 9 ta raqam",
+                 attrs='autocomplete="tel" inputmode="numeric" data-mask="uz-phone"') }}
       {{ m.field('email', 'Elektron pochta', type='email', required=True, rule='email',
                  attrs='autocomplete="email" maxlength="120"') }}
       {{ m.field('address', 'Manzil', rule='address', attrs='autocomplete="street-address" maxlength="200"') }}

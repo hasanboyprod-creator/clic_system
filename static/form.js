@@ -34,9 +34,9 @@
       return luhn(n) ? null : "Karta raqami noto'g'ri (nazorat raqami mos emas).";
     },
     phone: v => {
-      let p = v.replace(/[^\d+]/g, '');
-      if (p.startsWith('998')) p = '+' + p;
-      return /^\+998\d{9}$/.test(p) ? null : "Telefon +998 XX XXX XX XX formatida bo'lishi kerak.";
+      const n = window.ClicMask ? window.ClicMask.extract(v).length : v.replace(/\D/g, '').length - 3;
+      return n === 9 ? null
+        : `Telefon raqami +998 dan keyin 9 ta raqamdan iborat bo'lishi kerak (hozir ${Math.max(n, 0)} ta).`;
     },
     email: v => /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(v.trim()) && v.trim().length <= 120 ? null
       : "Elektron pochta manzili noto'g'ri.",
@@ -173,11 +173,7 @@
       el.value = el.value.replace(/\D/g, '').slice(0, 16).replace(/(\d{4})(?=\d)/g, '$1 ');
     });
   });
-  // Telefon raqamiga +998 avtomatik qo'shish
-  document.querySelectorAll('input[data-rule=phone]').forEach(el => {
-    el.addEventListener('focus', () => { if (!el.value) el.value = '+998 '; });
-    el.addEventListener('blur', () => { if (el.value.trim() === '+998') el.value = ''; });
-  });
+  // Telefon maskasi static/mask.js da (data-mask="uz-phone")
 
   // Parolni ko'rsatish / yashirish
   document.querySelectorAll('input[type=password]').forEach(el => {

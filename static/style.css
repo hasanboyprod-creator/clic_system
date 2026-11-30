@@ -166,3 +166,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; background:
 .api-tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
            background: #efe6ff; color: #6b3fd4; }
 .span-2 { grid-column: 1 / -1; }
+
+/* ---- Telefon maskasi: raqam bo'lmagan belgi bosilganda qisqa signal ---- */
+input[data-mask] { font-variant-numeric: tabular-nums; letter-spacing: .3px; }
+.mask-reject input { animation: mask-shake .25s; border-color: var(--danger); }
+@keyframes mask-shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+@media (prefers-reduced-motion: reduce) { .mask-reject input { animation: none; } }

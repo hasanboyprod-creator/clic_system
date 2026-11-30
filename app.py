@@ -281,8 +281,22 @@ def _balance(v):
 
 
 def _norm_phone(v):
+    """"+998 (90) 123-45-67" → "+998901234567". Harf yoki boshqa belgi bo'lsa — o'zgartirmaydi
+    (keyin tekshiruvdan o'tmaydi): maskani chetlab yuborilgan so'rovlar ham rad etiladi."""
+    v = v.strip()
+    if re.search(r"[^\d\s+()\-]", v):
+        return v
     v = re.sub(r"[^\d+]", "", v)
+    if re.fullmatch(r"\d{9}", v):          # faqat 9 xonali raqam (prefikssiz)
+        return "+998" + v
     return "+" + v if v.startswith("998") else v
+
+
+@app.template_filter("phone")
+def format_phone(value):
+    """+998901234567 → +998 (90) 123-45-67 (input maskasi bilan bir xil ko'rinish)."""
+    m = re.fullmatch(r"\+998(\d{2})(\d{3})(\d{2})(\d{2})", str(value or ""))
+    return f"+998 ({m[1]}) {m[2]}-{m[3]}-{m[4]}" if m else value
 
 
 # maydon: (normallashtiruvchi, tekshiruvchi)
@@ -295,7 +309,8 @@ FIELDS = {
                     "Login 3–30 belgi: lotin harfi bilan boshlanib, harf, raqam, _ yoki . bo'lsin."),
     "card_number": (lambda v: re.sub(r"\D", "", v), _card),
     "phone":       (_norm_phone, lambda v: None if re.fullmatch(r"\+998\d{9}", v) else
-                    "Telefon +998 XX XXX XX XX formatida bo'lishi kerak."),
+                    "Telefon raqami +998 dan keyin 9 ta raqamdan iborat bo'lishi kerak "
+                    "(faqat raqamlar)."),
     "email":       (lambda v: v.strip().lower(), lambda v: None if EMAIL_RE.match(v) and len(v) <= 120
                     else "Elektron pochta manzili noto'g'ri."),
     "balance":     (lambda v: v.strip().replace(" ", "").replace(",", "."), _balance),
