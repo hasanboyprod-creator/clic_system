@@ -215,6 +215,22 @@
     }));
   });
 
+  // Nusxalash tugmalari (API kalit, misol kod)
+  document.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('click', async () => {
+    const src = document.querySelector(btn.dataset.copy);
+    const text = src.textContent.trim();
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {           // eski brauzerlar uchun
+      const range = document.createRange(); range.selectNodeContents(src);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      document.execCommand('copy');
+    }
+    const old = btn.textContent;
+    btn.textContent = 'Nusxalandi ✓';
+    setTimeout(() => { btn.textContent = old; }, 1600);
+  }));
+
   // Xabarlarni yopish
   document.querySelectorAll('.alert .close').forEach(b =>
     b.addEventListener('click', () => b.closest('.alert').remove()));

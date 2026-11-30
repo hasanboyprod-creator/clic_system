@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}API kalitlar — CLIC{% endblock %}
+{% block content %}
+<h1>API kalitlar</h1>
+<p class="muted">Boshqa tizimlar (do'kon, ilova, bot) CLIC foydalanuvchisining kartasidan shu kalit
+  orqali pul yechadi. Har bir tizim uchun alohida kalit yarating — kerak bo'lsa faqat uni bekor qilasiz.</p>
+
+{% if new_key %}
+<div class="card key-reveal" role="status">
+  <h2>Yangi API kalit</h2>
+  <p><strong>Uni hozir nusxalab, xavfsiz joyga saqlang.</strong> Xavfsizlik uchun bazada faqat
+    uning hash'i saqlanadi — kalit boshqa ko'rsatilmaydi.</p>
+  <div class="copy-row">
+    <code id="new-key">{{ new_key }}</code>
+    <button type="button" class="btn btn-sm" data-copy="#new-key">Nusxalash</button>
+  </div>
+</div>
+{% endif %}
+
+<div class="page-grid">
+  <section class="card">
+    <h2>Yangi kalit yaratish</h2>
+    {{ m.legend() }}
+    <form method="post" data-validate>
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="op" value="{{ op_token() }}">
+      {{ m.field('name', 'Tizim nomi', required=True, placeholder="Masalan: Onlayn do'kon",
+                 attrs='maxlength="50" minlength="3" autocomplete="off"',
+                 hint="Kalit qaysi tizimga berilganini bilish uchun") }}
+      {{ m.submit('Kalit yaratish', loading='Yaratilmoqda...') }}
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Qanday ishlatiladi</h2>
+    <ol class="steps">
+      <li>Kalitni tashqi tizimga bering (serverda saqlansin, brauzer yoki mobil ilova kodiga qo'ymang).</li>
+      <li>Har bir so'rovga <code>Authorization: Bearer &lt;kalit&gt;</code> sarlavhasini qo'shing.</li>
+      <li>Pul yechishda har bir to'lov uchun noyob <code>Idempotency-Key</code> yuboring —
+        so'rov qayta yuborilsa ham pul ikki marta yechilmaydi.</li>
+    </ol>
+    <p class="muted small">To'liq qo'llanma: README.md → "API".</p>
+  </section>
+
+  <section class="card span-2">
+    <h2>Kalitlar ro'yxati</h2>
+    {% if keys %}
+    <div class="table-wrap flat">
+      <table>
+        <thead><tr><th>Nomi</th><th>Kalit</th><th>Yaratilgan</th><th>Oxirgi ishlatilgan</th>
+                   <th class="num">Yechilgan</th><th>Holati</th><th></th></tr></thead>
+        <tbody>
+        {% for k in keys %}
+          <tr>
+            <td>{{ k.name }}<div class="muted small">@{{ k.creator or '—' }}</div></td>
+            <td class="mono">{{ k.key_prefix }}…</td>
+            <td class="mono">{{ k.created_at }}</td>
+            <td class="mono">{{ k.last_used_at or '—' }}</td>
+            <td class="num">{{ k.tx_sum|money }}<div class="muted small">{{ k.tx_count }} ta amal</div></td>
+            <td>
+              {% if k.revoked_at %}<span class="tx-badge tx-withdraw">Bekor qilingan</span>
+              {% else %}<span class="tx-badge tx-deposit">Faol</span>{% endif %}
+            </td>
+            <td>
+              {% if not k.revoked_at %}
+              <form method="post" action="{{ url_for('revoke_api_key', key_id=k.id) }}" class="inline"
+                    onsubmit='return confirm({{ (k.name ~ " kaliti bekor qilinsinmi? Bu tizim endi pul yecha olmaydi.")|tojson }})'>
+                <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                <button class="link danger">Bekor qilish</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="muted">Hali kalit yaratilmagan.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Misol: pul yechish</h2>
+    <pre class="code" id="curl-example">curl -X POST {{ api_base }}/withdraw \
+  -H "Authorization: Bearer {{ new_key or 'clic_...' }}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-12345" \
+  -d '{"card_number": "8600123456789012", "amount": 50000, "note": "Buyurtma #12345"}'</pre>
+    <button type="button" class="btn btn-outline btn-sm" data-copy="#curl-example">Nusxalash</button>
+
+    <h3>Javob (201)</h3>
+    <pre class="code">{"ok": true, "idempotent_replay": false,
+ "transaction": {"id": 42, "type": "withdraw", "amount": 50000.0,
+                 "balance_after": 100000.0, "currency": "UZS",
+                 "card_number": "8600 **** **** 9012", "note": "Buyurtma #12345",
+                 "created_at": "2026-11-30 15:40:00"}}</pre>
+
+    <h3>Boshqa manzillar</h3>
+    <table class="endpoints">
+      <tr><td class="mono">GET {{ api_base }}/ping</td><td>Kalitni tekshirish</td></tr>
+      <tr><td class="mono">GET {{ api_base }}/cards/&lt;karta&gt;/balance</td><td>Karta balansi</td></tr>
+      <tr><td class="mono">POST {{ api_base }}/withdraw</td><td>Pul yechish</td></tr>
+      <tr><td class="mono">GET {{ api_base }}/transactions/&lt;id&gt;</td><td>Amal holati</td></tr>
+    </table>
+  </section>
+</div>
+{% endblock %}

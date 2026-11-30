@@ -14,6 +14,7 @@
         {% if me.role == 'admin' %}
           <a href="{{ url_for('admin_panel') }}">Admin panel</a>
           <a href="{{ url_for('register') }}">+ Foydalanuvchi</a>
+          <a href="{{ url_for('api_keys') }}">API kalitlar</a>
         {% endif %}
         <a href="{{ url_for('profile') }}">Profil</a>
         <span class="who">@{{ me.username }}</span>

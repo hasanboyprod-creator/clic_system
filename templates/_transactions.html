@@ -68,7 +68,8 @@
           <td class="num">{{ t.balance_after|money }}</td>
           <td>{{ t.note or '—' }}</td>
           <td class="muted">
-            {% if t.actor_id == t.user_id %}o'zi
+            {% if t.api_key_id %}<span class="api-tag">API</span> {{ t.api_key_name or '—' }}
+            {% elif t.actor_id == t.user_id %}o'zi
             {% elif t.actor_username %}{{ t.actor_role }} @{{ t.actor_username }}
             {% else %}—{% endif %}
           </td>

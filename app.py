@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from functools import wraps
 
-from flask import (Flask, abort, flash, g, redirect, render_template, request,
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request,
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -68,7 +68,20 @@ CREATE TABLE IF NOT EXISTS transactions (
     created_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_tx_user ON transactions(user_id, id DESC);
+CREATE TABLE IF NOT EXISTS api_keys (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    key_prefix   TEXT NOT NULL,
+    key_hash     TEXT NOT NULL UNIQUE,
+    created_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    last_used_at TEXT,
+    revoked_at   TEXT
+);
 """
+
+# Tashqi tizimlar (API) orqali bajarilgan amallar uchun transactions'ga qo'shiladigan ustunlar
+TX_NEW_COLUMNS = {"api_key_id": "INTEGER", "idempotency_key": "TEXT"}
 
 # Eski bazaga qo'shiladigan yangi ustunlar
 NEW_COLUMNS = {"middle_name": "TEXT", "birth_date": "TEXT", "address": "TEXT",
@@ -107,6 +120,14 @@ def init_db():
         db.execute("UPDATE users SET username=? WHERE id=?", (name, uid))
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username "
                "ON users(username COLLATE NOCASE)")
+
+    tx_cols = {row[1] for row in db.execute("PRAGMA table_info(transactions)")}
+    for col, col_type in TX_NEW_COLUMNS.items():
+        if col not in tx_cols:
+            db.execute(f"ALTER TABLE transactions ADD COLUMN {col} {col_type}")
+    # Bitta kalit + bitta Idempotency-Key = faqat bitta amal (qayta yuborilsa pul ikki marta yechilmaydi)
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_idempotency "
+               "ON transactions(api_key_id, idempotency_key) WHERE idempotency_key IS NOT NULL")
 
     if not db.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
         username = os.environ.get("ADMIN_USERNAME", "admin")
@@ -170,7 +191,8 @@ def get_csrf_token():
 
 @app.before_request
 def check_csrf():
-    if request.method == "POST":
+    # API so'rovlari cookie emas, API kalit bilan tasdiqlanadi — CSRF ularga taalluqli emas
+    if request.method == "POST" and not request.path.startswith("/api/"):
         if request.form.get("csrf") != session.get("csrf"):
             abort(400, "CSRF token noto'g'ri")
 
@@ -408,6 +430,26 @@ def consume_op_token(token):
     return False
 
 
+def check_amount(raw, tx_type, balance):
+    """Summani tekshiradi (forma ham, API ham shu funksiyadan foydalanadi).
+    (summa, xato_matni, xato_kodi) qaytaradi."""
+    if not raw:
+        return None, REQUIRED_MSG, "required"
+    if not re.fullmatch(r"\d+(\.\d{1,2})?", raw):
+        return None, "Summani musbat raqamda kiriting (ko'pi bilan 2 ta kasr).", "invalid_amount"
+    amount = round(float(raw), 2)
+    if amount < MIN_AMOUNT:
+        return None, f"Eng kam summa — {money(MIN_AMOUNT)}.", "amount_too_small"
+    if amount > MAX_AMOUNT:
+        return None, f"Bitta amal uchun eng ko'p summa — {money(MAX_AMOUNT)}.", "amount_too_large"
+    if tx_type == "withdraw" and amount > balance:
+        return None, f"Kartada mablag' yetarli emas. Joriy balans: {money(balance)}.", \
+            "insufficient_funds"
+    if tx_type == "deposit" and balance + amount > MAX_BALANCE:
+        return None, "Kartadagi summa ruxsat etilgan chegaradan oshib ketadi.", "balance_limit"
+    return amount, None, None
+
+
 def validate_transaction(form, owner, actor):
     """Pul amali formasini tekshiradi. (ma'lumot, xatolar) qaytaradi."""
     errors = {}
@@ -416,21 +458,9 @@ def validate_transaction(form, owner, actor):
         errors["type"] = "Amal turini tanlang."
 
     raw = form.get("amount", "").strip().replace(" ", "").replace(",", ".")
-    amount = None
-    if not raw:
-        errors["amount"] = REQUIRED_MSG
-    elif not re.fullmatch(r"\d+(\.\d{1,2})?", raw):
-        errors["amount"] = "Summani musbat raqamda kiriting (ko'pi bilan 2 ta kasr)."
-    else:
-        amount = round(float(raw), 2)
-        if amount < MIN_AMOUNT:
-            errors["amount"] = f"Eng kam summa — {money(MIN_AMOUNT)}."
-        elif amount > MAX_AMOUNT:
-            errors["amount"] = f"Bitta amal uchun eng ko'p summa — {money(MAX_AMOUNT)}."
-        elif tx_type == "withdraw" and amount > owner["balance"]:
-            errors["amount"] = f"Kartada mablag' yetarli emas. Joriy balans: {money(owner['balance'])}."
-        elif tx_type == "deposit" and owner["balance"] + amount > MAX_BALANCE:
-            errors["amount"] = "Kartadagi summa ruxsat etilgan chegaradan oshib ketadi."
+    amount, err, _code = check_amount(raw, tx_type, owner["balance"])
+    if err:
+        errors["amount"] = err
 
     note = " ".join(form.get("note", "").split()) or None
     if note and len(note) > 200:
@@ -447,37 +477,55 @@ def validate_transaction(form, owner, actor):
     return {"type": tx_type, "amount": raw, "note": note or ""}, errors, amount
 
 
-def apply_transaction(user_id, tx_type, amount, note, actor_id):
-    """Balansni atomik o'zgartiradi va tarixga yozadi. Yangi balansni yoki None qaytaradi."""
+def apply_transaction(user_id, tx_type, amount, note, actor_id, api_key_id=None,
+                      idempotency_key=None):
+    """Balansni atomik o'zgartiradi va tarixga yozadi.
+    (yangi_balans, amal_id) yoki balans yetmasa (None, None) qaytaradi.
+    Idempotency-Key takrorlansa sqlite3.IntegrityError ko'tariladi (balans o'zgarmaydi)."""
     db = get_db()
     if db.in_transaction:
         db.commit()
     db.execute("BEGIN IMMEDIATE")   # parallel so'rovlar bir-birini kutadi
     try:
-        if tx_type == "withdraw":
-            cur = db.execute("UPDATE users SET balance = ROUND(balance - ?, 2) "
-                             "WHERE id=? AND balance >= ?", (amount, user_id, amount))
-        else:
-            cur = db.execute("UPDATE users SET balance = ROUND(balance + ?, 2) "
-                             "WHERE id=? AND balance + ? <= ?",
-                             (amount, user_id, amount, MAX_BALANCE))
-        if cur.rowcount != 1:       # shu orada balans o'zgargan bo'lsa
+        result = apply_transaction_locked(db, user_id, tx_type, amount, note, actor_id,
+                                          api_key_id, idempotency_key)
+        if result[0] is None:
             db.rollback()
-            return None
-        new_balance = db.execute("SELECT balance FROM users WHERE id=?", (user_id,)).fetchone()[0]
-        db.execute("INSERT INTO transactions (user_id, type, amount, balance_after, note, actor_id)"
-                   " VALUES (?,?,?,?,?,?)", (user_id, tx_type, amount, new_balance, note, actor_id))
-        db.commit()
-        return new_balance
+        else:
+            db.commit()
+        return result
     except Exception:
         db.rollback()
         raise
 
 
+def apply_transaction_locked(db, user_id, tx_type, amount, note, actor_id, api_key_id=None,
+                             idempotency_key=None):
+    """Qulf ichida bajariladigan qism: chaqiruvchi BEGIN IMMEDIATE qilgan, commit/rollback ham
+    uning zimmasida. (yangi_balans, amal_id) yoki balans yetmasa (None, None) qaytaradi."""
+    if tx_type == "withdraw":
+        cur = db.execute("UPDATE users SET balance = ROUND(balance - ?, 2) "
+                         "WHERE id=? AND balance >= ?", (amount, user_id, amount))
+    else:
+        cur = db.execute("UPDATE users SET balance = ROUND(balance + ?, 2) "
+                         "WHERE id=? AND balance + ? <= ?",
+                         (amount, user_id, amount, MAX_BALANCE))
+    if cur.rowcount != 1:       # shu orada balans o'zgargan bo'lsa
+        return None, None
+    new_balance = db.execute("SELECT balance FROM users WHERE id=?", (user_id,)).fetchone()[0]
+    cur = db.execute(
+        "INSERT INTO transactions (user_id, type, amount, balance_after, note, actor_id,"
+        " api_key_id, idempotency_key) VALUES (?,?,?,?,?,?,?,?)",
+        (user_id, tx_type, amount, new_balance, note, actor_id, api_key_id, idempotency_key))
+    return new_balance, cur.lastrowid
+
+
 def get_history(user_id, limit=50):
     return get_db().execute(
-        "SELECT t.*, a.username AS actor_username, a.role AS actor_role FROM transactions t "
-        "LEFT JOIN users a ON a.id = t.actor_id WHERE t.user_id=? ORDER BY t.id DESC LIMIT ?",
+        "SELECT t.*, a.username AS actor_username, a.role AS actor_role, k.name AS api_key_name "
+        "FROM transactions t LEFT JOIN users a ON a.id = t.actor_id "
+        "LEFT JOIN api_keys k ON k.id = t.api_key_id "
+        "WHERE t.user_id=? ORDER BY t.id DESC LIMIT ?",
         (user_id, limit)).fetchall()
 
 
@@ -492,7 +540,8 @@ def handle_transaction(owner, redirect_to, render):
     if errors:
         flash("Amal bajarilmadi. Belgilangan maydonlarni tekshiring.", "error")
         return render(tx, errors)
-    new_balance = apply_transaction(owner["id"], tx["type"], amount, tx["note"] or None, actor["id"])
+    new_balance, _tx_id = apply_transaction(owner["id"], tx["type"], amount, tx["note"] or None,
+                                            actor["id"])
     if new_balance is None:
         flash("Amal bajarilmadi: balans o'zgargan. Qayta urinib ko'ring.", "error")
         return redirect(redirect_to)
@@ -751,6 +800,240 @@ def delete_user(uid):
     return redirect(request.referrer or url_for("admin_panel"))
 
 
+# ---------------------------------------------------------------- API kalitlar (admin)
+
+API_KEY_PREFIX = "clic_"
+
+
+def hash_api_key(raw):
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+@app.route("/admin/api-keys", methods=["GET", "POST"])
+@admin_required
+def api_keys():
+    db = get_db()
+    errors, data, new_key = {}, {}, None
+    if request.method == "POST":
+        if not consume_op_token(request.form.get("op")):
+            flash("Forma eskirgan yoki allaqachon yuborilgan. Qayta urining.", "error")
+            return redirect(url_for("api_keys"))
+        name = " ".join(request.form.get("name", "").split())
+        data = {"name": name}
+        if not name:
+            errors["name"] = REQUIRED_MSG
+        elif not 3 <= len(name) <= 50:
+            errors["name"] = "Nomi 3–50 belgidan iborat bo'lsin."
+        if not errors:
+            new_key = API_KEY_PREFIX + secrets.token_urlsafe(32)
+            db.execute("INSERT INTO api_keys (name, key_prefix, key_hash, created_by) VALUES (?,?,?,?)",
+                       (name, new_key[:12], hash_api_key(new_key), current_user()["id"]))
+            db.commit()
+            data = {}
+            flash(SAVED_MSG + " API kalit yaratildi — uni hozir nusxalab oling, "
+                  "keyin qayta ko'rsatilmaydi.", "success")
+        else:
+            flash("Formada xatolar bor. Belgilangan maydonlarni tekshiring.", "error")
+    keys = db.execute(
+        "SELECT k.*, u.username AS creator, "
+        " (SELECT COUNT(*) FROM transactions t WHERE t.api_key_id = k.id) AS tx_count, "
+        " (SELECT COALESCE(SUM(amount),0) FROM transactions t WHERE t.api_key_id = k.id) AS tx_sum "
+        "FROM api_keys k LEFT JOIN users u ON u.id = k.created_by ORDER BY k.id DESC").fetchall()
+    # Yangi kalit faqat shu javobda ko'rsatiladi (redirect/flash orqali emas — cookie'ga tushmasin)
+    return render_template("api_keys.html", keys=keys, new_key=new_key, errors=errors, data=data,
+                           api_base=request.host_url.rstrip("/") + "/api/v1")
+
+
+@app.route("/admin/api-keys/<int:key_id>/revoke", methods=["POST"])
+@admin_required
+def revoke_api_key(key_id):
+    db = get_db()
+    db.execute("UPDATE api_keys SET revoked_at = datetime('now', 'localtime') "
+               "WHERE id=? AND revoked_at IS NULL", (key_id,))
+    db.commit()
+    flash("API kalit bekor qilindi. Endi u bilan so'rov yuborib bo'lmaydi.", "success")
+    return redirect(url_for("api_keys"))
+
+
+# ---------------------------------------------------------------- REST API (tashqi tizimlar uchun)
+# Autentifikatsiya: "Authorization: Bearer <kalit>" yoki "X-API-Key: <kalit>" sarlavhasi.
+# Javoblar JSON: {"ok": true, ...} yoki {"ok": false, "error": {"code", "message", "fields"?}}
+
+IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9_.:-]{8,64}$")
+
+
+def api_error(status, code, message, fields=None):
+    body = {"ok": False, "error": {"code": code, "message": message}}
+    if fields:
+        body["error"]["fields"] = fields
+    return jsonify(body), status
+
+
+def api_auth(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        raw = request.headers.get("X-API-Key", "").strip()
+        auth = request.headers.get("Authorization", "")
+        if not raw and auth.lower().startswith("bearer "):
+            raw = auth[7:].strip()
+        if not raw:
+            return api_error(401, "missing_api_key",
+                             "API kalit yuborilmagan (Authorization: Bearer <kalit>).")
+        db = get_db()
+        key = db.execute("SELECT * FROM api_keys WHERE key_hash=?", (hash_api_key(raw),)).fetchone()
+        if key is None:
+            return api_error(401, "invalid_api_key", "API kalit noto'g'ri.")
+        if key["revoked_at"]:
+            return api_error(401, "revoked_api_key", "API kalit bekor qilingan.")
+        db.execute("UPDATE api_keys SET last_used_at = datetime('now', 'localtime') WHERE id=?",
+                   (key["id"],))
+        db.commit()
+        g.api_key = key
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def tx_json(tx, card_number):
+    return {"id": tx["id"], "type": tx["type"], "amount": tx["amount"],
+            "balance_after": tx["balance_after"], "currency": "UZS", "note": tx["note"],
+            "card_number": mask_card(card_number), "created_at": tx["created_at"]}
+
+
+def find_card(raw):
+    card = re.sub(r"\D", "", str(raw or ""))
+    if len(card) != 16:
+        return card, None
+    return card, get_db().execute("SELECT * FROM users WHERE card_number=?", (card,)).fetchone()
+
+
+@app.route("/api/v1/ping")
+@api_auth
+def api_ping():
+    return jsonify({"ok": True, "api_key": g.api_key["name"]})
+
+
+@app.route("/api/v1/cards/<card_number>/balance")
+@api_auth
+def api_balance(card_number):
+    card, user = find_card(card_number)
+    if len(card) != 16:
+        return api_error(400, "invalid_card_number", "Karta raqami 16 ta raqamdan iborat bo'lishi kerak.")
+    if user is None:
+        return api_error(404, "card_not_found", "Bunday karta topilmadi.")
+    return jsonify({"ok": True, "card_number": mask_card(card),
+                    "holder": f"{user['first_name']} {user['last_name']}".upper(),
+                    "balance": user["balance"], "currency": "UZS"})
+
+
+@app.route("/api/v1/withdraw", methods=["POST"])
+@api_auth
+def api_withdraw():
+    """Karta egasining hisobidan pul yechadi.
+    Body (JSON): {"card_number": "8600...", "amount": 50000, "note": "ixtiyoriy"}
+    Sarlavha: Idempotency-Key — har bir yangi to'lov uchun noyob qiymat (8–64 belgi)."""
+    key = g.api_key
+    idem = request.headers.get("Idempotency-Key", "").strip()
+    if not idem:
+        return api_error(400, "missing_idempotency_key",
+                         "Idempotency-Key sarlavhasi majburiy (har bir to'lov uchun noyob qiymat).")
+    if not IDEMPOTENCY_RE.match(idem):
+        return api_error(400, "invalid_idempotency_key",
+                         "Idempotency-Key 8–64 belgi: harf, raqam, _ . : - bo'lsin.")
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return api_error(400, "invalid_json", "So'rov tanasi JSON obyekt bo'lishi kerak.")
+
+    fields = {}
+    card, user = find_card(body.get("card_number"))
+    if not card:
+        fields["card_number"] = REQUIRED_MSG
+    elif len(card) != 16:
+        fields["card_number"] = "Karta raqami 16 ta raqamdan iborat bo'lishi kerak."
+
+    amount_in = body.get("amount")
+    if isinstance(amount_in, bool) or not isinstance(amount_in, (int, float, str, type(None))):
+        fields["amount"] = "Summa raqam bo'lishi kerak."
+        raw_amount = None
+    else:
+        raw_amount = "" if amount_in is None else str(amount_in).strip().replace(",", ".")
+        if isinstance(amount_in, float) and amount_in.is_integer():
+            raw_amount = str(int(amount_in))
+
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        fields["note"] = "Izoh matn bo'lishi kerak."
+    else:
+        note = " ".join((note or "").split()) or None
+        if note and len(note) > 200:
+            fields["note"] = "Izoh ko'pi bilan 200 belgi bo'lsin."
+
+    if raw_amount is not None:
+        # Balansdan tashqari tekshiruvlar (balans karta topilgandan keyin tekshiriladi)
+        _amt, err, _code = check_amount(raw_amount, "deposit", 0)
+        if err:
+            fields["amount"] = err
+    if fields:
+        return api_error(422, "validation_error", "So'rovda xatolar bor.", fields)
+
+    db = get_db()
+
+    def replay():
+        """Shu kalit bilan shu Idempotency-Key avval ishlatilgan bo'lsa — o'sha natija qaytadi."""
+        prev = db.execute("SELECT t.*, u.card_number FROM transactions t "
+                          "JOIN users u ON u.id=t.user_id "
+                          "WHERE t.api_key_id=? AND t.idempotency_key=?", (key["id"], idem)).fetchone()
+        if prev is None:
+            return None
+        if prev["card_number"] != card or prev["amount"] != round(float(raw_amount), 2):
+            return api_error(409, "idempotency_conflict",
+                             "Bu Idempotency-Key boshqa to'lov uchun ishlatilgan.")
+        return jsonify({"ok": True, "idempotent_replay": True,
+                        "transaction": tx_json(prev, prev["card_number"])}), 200
+
+    # Takrorni tekshirish, balansni o'qish va yechish — barchasi bitta qulf ichida:
+    # parallel so'rovlar navbat bilan o'tadi, bir xil Idempotency-Key har doim bir xil natija beradi.
+    if db.in_transaction:
+        db.commit()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if (resp := replay()) is not None:
+            db.rollback()
+            return resp
+        user = db.execute("SELECT * FROM users WHERE card_number=?", (card,)).fetchone()
+        if user is None:
+            db.rollback()
+            return api_error(404, "card_not_found", "Bunday karta topilmadi.")
+        amount, err, code = check_amount(raw_amount, "withdraw", user["balance"])
+        if err:
+            db.rollback()
+            return api_error(422, code, err)
+        new_balance, tx_id = apply_transaction_locked(db, user["id"], "withdraw", amount, note,
+                                                      None, api_key_id=key["id"],
+                                                      idempotency_key=idem)
+        if new_balance is None:
+            db.rollback()
+            return api_error(422, "insufficient_funds", "Kartada mablag' yetarli emas.")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    tx = db.execute("SELECT * FROM transactions WHERE id=?", (tx_id,)).fetchone()
+    return jsonify({"ok": True, "idempotent_replay": False, "transaction": tx_json(tx, card)}), 201
+
+
+@app.route("/api/v1/transactions/<int:tx_id>")
+@api_auth
+def api_transaction(tx_id):
+    tx = get_db().execute(
+        "SELECT t.*, u.card_number FROM transactions t JOIN users u ON u.id=t.user_id "
+        "WHERE t.id=? AND t.api_key_id=?", (tx_id, g.api_key["id"])).fetchone()
+    if tx is None:   # boshqa kalit yoki saytda bajarilgan amallar ko'rinmaydi
+        return api_error(404, "transaction_not_found", "Amal topilmadi.")
+    return jsonify({"ok": True, "transaction": tx_json(tx, tx["card_number"])})
+
+
 @app.errorhandler(403)
 def forbidden(_e):
     return render_template("error.html", code=403,
@@ -759,7 +1042,16 @@ def forbidden(_e):
 
 @app.errorhandler(404)
 def not_found(_e):
+    if request.path.startswith("/api/"):
+        return api_error(404, "not_found", "Bunday API manzil yo'q.")
     return render_template("error.html", code=404, message="Sahifa topilmadi."), 404
+
+
+@app.errorhandler(405)
+def method_not_allowed(_e):
+    if request.path.startswith("/api/"):
+        return api_error(405, "method_not_allowed", "Bu manzil uchun HTTP metod noto'g'ri.")
+    return render_template("error.html", code=405, message="Bu amalga ruxsat yo'q."), 405
 
 
 init_db()
